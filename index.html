@@ -145,6 +145,14 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
 #practiceRow .chips { justify-content: center; }
 .chip.on { border-color: var(--accent); color: var(--accent); }
 .drillword { font-family: var(--read); font-size: 2.4rem; font-weight: 600; }
+.vocab { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; }
+.vocab summary { cursor: pointer; font-weight: 600; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; margin-top: 10px; }
+.vcard { border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 12px; padding: 8px 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; font: inherit; }
+.vcard .en { font-family: var(--read); font-size: 1.15rem; font-weight: 600; direction: ltr; }
+.vcard .snd, .vcard .he { font-size: .85rem; color: var(--muted); }
+.vcard.ok { border-color: var(--good); background: var(--good-bg); }
+.vcard.on { border-color: var(--accent); }
 #drillSub { font-size: 1.15rem; }
 #drillResult { font-weight: 500; min-height: 1.5em; }
 #cloudBox { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
@@ -302,6 +310,13 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     </div>
   </div>
 
+  <details class="vocab" id="vocabBox" hidden>
+    <summary><span id="vocabTitle">מחסן מילים</span><span class="hintline" id="vocabCount"></span></summary>
+    <p class="hintline">לחיצה על מילה פותחת תרגול שלה: שומעים אותה ואומרים אותה בקול. מילה שאמרת נכון נצבעת בירוק.</p>
+    <div class="vgrid" id="vocabGrid"></div>
+    <div class="row" style="margin-top: 10px"><button class="btn" id="vocabQuiz" type="button">בוחן: מעברית לאנגלית</button></div>
+  </details>
+
   <div class="feedback" id="drill" hidden>
     <div class="drillword" id="drillWord" dir="ltr" lang="en"></div>
     <div id="drillSub"></div>
@@ -310,6 +325,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
       <button class="btn" id="drillHear" type="button">השמיעי לאט</button>
       <button class="btn" id="drillSpell" type="button">אות אחר אות</button>
       <button class="btn primary" id="drillSay" type="button">נסי לומר</button>
+      <button class="btn" id="drillNext" type="button" hidden>המילה הבאה</button>
       <button class="btn" id="drillClose" type="button">סגירה</button>
     </div>
     <div id="drillResult" role="status"></div>
@@ -388,7 +404,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     ["our","hour"],["wear","where"],["ok","okay"],["mum","mom"],["three","3"],["five","5"],["six","6"],
     ["seven","7"],["nine","9"],["ten","10"],["zero","0"],["eleven","11"],["twelve","12"],["whole","hole"],
     ["week","weak"],["blue","blew"],["flower","flour"],["tail","tale"],["wood","would"],["grey","gray"],
-    ["colour","color"],["favourite","favorite"],["cannot","cant"]
+    ["colour","color"],["socks","sox"],["favourite","favorite"],["cannot","cant"]
   ];
   var CANON = {};
   GROUPS.forEach(function (g) { g.forEach(function (w) { CANON[w] = g[0]; }); });
@@ -398,7 +414,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     return CANON[w] || w;
   }
   function tokens(text) {
-    return text.split(/\s+/).filter(Boolean).map(function (raw) { return { raw: raw, key: norm(raw) }; });
+    return text.replace(/\b([Tt])[\s-]+(shirts?)\b/g, "$1-$2").split(/\s+/).filter(Boolean).map(function (raw) { return { raw: raw, key: norm(raw) }; });
   }
   // A heard word that is nearly the target counts as read but is marked "close":
   // one letter apart for words of four letters or more, or a known mishearing of a th word.
@@ -462,6 +478,22 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
   var listening = false, pendingWord = null, verdict = null, wantFinish = false, showHe = true;
   var talking = false, sayingTok = -1, synthRun = 0;
   var trBy = {}, drill = null, drillBusy = false;
+  var vocab = null;                   // the teacher's word bank: { title, list: [{ w, snd, he }] }
+  // A word practised from the word bank is kept as a try of its own, named "מילה: <word>" (or
+  // "בוחן: <word>" in the quiz), so it reaches the parent's report but not the reading numbers.
+  var WORD_TRY = /^(מילה|בוחן): (.+)$/;
+  function isWordTry(r) { return WORD_TRY.test(r.s || ""); }
+  function vocabState(rows) {
+    var said = {}, quiz = {};
+    rows.forEach(function (r) {
+      var m = WORD_TRY.exec(r.s || "");
+      if (!m || !(r.good > 0)) { return; }
+      var w = m[2].toLowerCase();
+      said[w] = 1;                                           // said right, from the word bank or in the quiz
+      if (m[1] === "בוחן" && !(r.help || []).length) { quiz[w] = 1; }      // the quiz without a hint
+    });
+    return { said: said, quiz: quiz };
+  }
   // Who is reading, and what each girl has read. Kept on this device only: nothing here is ever sent anywhere.
   var LS_PROF = "reading-ipad-profiles", LS_CUR = "reading-ipad-current", LS_LOG = "reading-ipad-log-";
   var profiles = [], me = null, log = [], listenT0 = 0;
@@ -929,9 +961,51 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     if (/ing$/.test(w)) { tips.push("בסיומת ing לא שומעים ג' בסוף."); }
     return tips.slice(0, 2).join(" ");
   }
+  function drawVocab() {
+    var box = $("vocabBox");
+    box.hidden = !vocab || !vocab.list.length || isParent();
+    if (box.hidden) { return; }
+    var st = vocabState(log), grid = $("vocabGrid"), n = 0;
+    $("vocabTitle").textContent = "מחסן מילים: " + vocab.title;
+    grid.textContent = "";
+    vocab.list.forEach(function (x) {
+      var k = x.w.toLowerCase(), ok = !!(st.said[k] || st.quiz[k]);
+      if (ok) { n++; }
+      var b = el("button", "vcard" + (ok ? " ok" : "") + (drill && drill.word === x.w ? " on" : ""));
+      b.type = "button";
+      var en = el("span", "en", x.w); en.lang = "en"; b.appendChild(en);
+      if (showHe && x.snd) { b.appendChild(el("span", "snd", x.snd)); }
+      if (x.he) { b.appendChild(el("span", "he", x.he)); }
+      b.addEventListener("click", function () { openDrill(x.w, { vocab: x }); });
+      grid.appendChild(b);
+    });
+    $("vocabCount").textContent = n + " מתוך " + vocab.list.length + " נאמרו נכון";
+    $("vocabQuiz").hidden = !SR; $("vocabQuiz").disabled = listening || drillBusy;
+  }
+  function nextQuiz() {
+    if (!vocab || !vocab.list.length || listening || drillBusy) { return; }
+    var st = vocabState(log), cur = drill ? drill.word : "";
+    var pool = vocab.list.filter(function (x) { return !st.quiz[x.w.toLowerCase()] && x.w !== cur; });
+    if (!pool.length) { pool = vocab.list.filter(function (x) { return x.w !== cur; }); }
+    if (!pool.length) { pool = vocab.list; }
+    openDrill(pool[Math.floor(Math.random() * pool.length)].w, { vocab: null, quiz: true });
+  }
+  function recordWord(d) {
+    if (!me || !d.vocab) { return; }
+    var w = d.vocab.w, k = w.toLowerCase();
+    log.push({
+      t: Date.now(), s: (d.quiz ? "בוחן: " : "מילה: ") + w, n: 1, good: d.ok === 2 ? 1 : 0,
+      miss: d.ok === 0 ? [k] : [], close: d.ok === 1 ? [k] : [], skip: [], stuck: "",
+      help: d.hinted ? [k] : [], ms: 0, st: d.ok === 2 ? 3 : 0, done: true
+    });
+    writeLog();
+  }
+  $("vocabQuiz").addEventListener("click", nextQuiz);
+  $("drillNext").addEventListener("click", nextQuiz);
   function drawPractice() {
+    drawVocab();
     var words = verdict ? verdict.words || [] : [], chips = $("practiceChips");
-    if (!verdict) { drill = null; }
+    if (!verdict && !(drill && drill.vocab)) { drill = null; }
     chips.textContent = ""; $("practiceRow").hidden = !words.length;
     words.forEach(function (w) {
       var c = el("button", "chip" + (drill && drill.word === w ? " on" : ""), w);
@@ -944,26 +1018,44 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     var g = glosses[idx], cur = sentences[idx] || "";
     var snd = showHe ? (ti >= 0 && g && g[ti]) || (bank && bank.sounds && bank.sounds[drill.word]) || "" : "";
     var mean = ti >= 0 ? meaningOf(cur, ti, drill.word) : (bank && bank.meanings && bank.meanings[drill.word]) || "";
-    $("drillWord").textContent = drill.word;
-    $("drillSub").textContent = [snd, mean].filter(Boolean).join("  ·  ");
-    $("drillTip").textContent = tipFor(drill.word);
+    if (drill.vocab) { snd = showHe ? drill.vocab.snd : ""; mean = drill.vocab.he; }
+    var hidden = drill.quiz && !drill.shown;
+    $("drillWord").textContent = hidden ? mean : drill.word;
+    $("drillWord").dir = hidden ? "rtl" : "ltr"; $("drillWord").lang = hidden ? "he" : "en";
+    $("drillSub").textContent = hidden ? "איך אומרים את זה באנגלית? לחצי על \"נסי לומר\" ואמרי את המילה." : [snd, mean].filter(Boolean).join("  ·  ");
+    $("drillTip").textContent = hidden ? "" : tipFor(drill.word);
+    $("drillHear").lastChild.textContent = hidden ? "רמז: הראי לי" : "השמיעי לאט";
+    $("drillNext").hidden = !drill.quiz; $("drillNext").disabled = drillBusy;
     $("drillSay").hidden = !(SR);
     $("drillSay").disabled = drillBusy; $("drillHear").disabled = drillBusy;
-    $("drillSpell").hidden = !hasSynth; $("drillSpell").disabled = drillBusy;
+    $("drillSpell").hidden = !hasSynth || hidden; $("drillSpell").disabled = drillBusy;
     $("drillSay").lastChild.textContent = drillBusy ? "מקשיבה…" : "נסי לומר";
     $("drillResult").textContent = drill.result || "";
     $("drillResult").style.color = drill.ok === 2 ? "var(--good)" : drill.ok === 1 ? "var(--ink)" : "var(--miss)";
   }
-  function openDrill(w) {
+  function openDrill(w, opt) {
     if (listening || drillBusy) { return; }
-    drill = { word: w, key: norm(w), result: "", ok: 0 };
-    render(); speak(w, WORD_RATE);
+    opt = opt || {};
+    var item = opt.vocab || (opt.quiz && vocab ? vocab.list.filter(function (x) { return x.w === w; })[0] : null) || null;
+    drill = { word: w, key: norm(w), result: "", ok: 0, vocab: item, quiz: !!opt.quiz, shown: !opt.quiz };
+    render();
+    if (!drill.quiz) { speak(w, WORD_RATE); }
+    if (item) { try { $("drill").scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) { /* old browser */ } }
   }
   function judgeDrill(all, first) {
     var keys = tokens(all).map(function (t) { return t.key; }).filter(Boolean);
-    var exact = keys.indexOf(drill.key) >= 0, close = !exact && keys.some(function (k) { return near(k, drill.key); });
+    var joined = keys.some(function (k, i) { return i > 0 && keys[i - 1] + k === drill.key; });      // "t shirt" for t-shirt
+    var exact = keys.indexOf(drill.key) >= 0 || joined, close = !exact && keys.some(function (k) { return near(k, drill.key); });
     var shown = String(first || "").replace(/\s+/g, " ").trim().slice(0, 60);
     drill.ok = exact ? 2 : close ? 1 : 0;
+    if (drill.quiz) {
+      if (exact || close) { drill.shown = true; }
+      drill.result = exact ? "נכון! " + drill.word + " זה " + (drill.vocab ? drill.vocab.he : "") + "."
+        : close ? "כמעט. התשובה היא " + drill.word + ". הקשיבי ונסי שוב."
+        : !shown ? "לא שמעתי כלום. נסי שוב, קרוב יותר למיקרופון."
+        : "שמעתי: " + shown + ". נסי שוב, או לחצי על רמז.";
+      return;
+    }
     drill.result = exact ? "מצוין! שמעתי " + drill.word + "."
       : !shown ? "לא שמעתי כלום. נסי שוב, קרוב יותר למיקרופון."
       : (close ? "כמעט. " : "") + "שמעתי: " + shown + ". הקשיבי שוב ונסי עוד פעם.";
@@ -983,6 +1075,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
   }
   $("drillHear").addEventListener("click", function () {
     if (!drill || listening || drillBusy) { return; }
+    if (drill.quiz && !drill.shown) { drill.shown = true; drill.hinted = true; render(); }      // the hint: show the word and say it
     sayChain([{ t: drill.word, r: WORD_RATE, gap: 700 }, { t: drill.word, r: WORD_RATE }]);
   });
   $("drillSpell").addEventListener("click", function () {
@@ -1010,7 +1103,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
       drillBusy = false;
       if (drill === d) {
         if (err === "not-allowed" || err === "service-not-allowed") { d.result = "אין גישה למיקרופון."; d.ok = 0; }
-        else { judgeDrill(heard.join(" "), heard[0]); }
+        else { judgeDrill(heard.join(" "), heard[0]); if (heard.length) { recordWord(d); } }
       }
       render();
     };
@@ -1301,10 +1394,12 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
   function dayKey(t) { var d = new Date(t); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
   function dayLabel(t) { var d = new Date(t); return d.getDate() + "." + (d.getMonth() + 1); }
   function summarize(rows) {
-    var o = { ms: 0, tries: rows.length, done: 0, perfect: 0, sents: 0, good: 0, tried: 0, days: [], pass: [], words: [] };
-    var dayMap = {}, passMap = {}, wordMap = {};
+    var o = { ms: 0, tries: 0, done: 0, perfect: 0, sents: 0, good: 0, tried: 0, days: [], pass: [], words: [] };
+    var dayMap = {}, passMap = {}, wordMap = {}, vs = vocabState(rows);
+    o.vsaid = Object.keys(vs.said); o.vquiz = Object.keys(vs.quiz);
     rows.forEach(function (r) {
-      o.ms += r.ms; o.good += r.good; o.tried += tried(r);
+      if (isWordTry(r)) { return; }
+      o.tries++; o.ms += r.ms; o.good += r.good; o.tried += tried(r);
       if (r.done) { o.done++; o.sents += sentCount(r.s); }
       if (r.st === 3) { o.perfect++; }
       var k = dayKey(r.t), d = dayMap[k] || (dayMap[k] = { t: r.t, ms: 0, tries: 0, good: 0, tried: 0 });
@@ -1329,6 +1424,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
       "קטעים: " + o.tries + ", מתוכם " + o.done + " עד הסוף ו-" + o.perfect + " בלי טעויות",
       "משפטים שנקראו עד הסוף: " + o.sents,
       "דיוק במילים: " + pct(o.good, o.tried)];
+    if (o.vsaid.length || o.vquiz.length) { lines.push("מחסן מילים: נאמרו נכון " + o.vsaid.length + (o.vsaid.length ? " (" + o.vsaid.join(", ") + ")" : "") + ", בבוחן " + o.vquiz.length + (o.vquiz.length ? " (" + o.vquiz.join(", ") + ")" : "")); }
     if (o.words.length) { lines.push("מילים קשות: " + o.words.map(function (x) { return x.w + " ×" + x.c; }).join(", ")); }
     o.pass.forEach(function (p) {
       var h = hard(p.last);
@@ -1397,6 +1493,11 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
         var t = el("div", "tile"); t.appendChild(el("b", "", x[0])); t.appendChild(el("span", "", x[1])); tiles.appendChild(t);
       });
       box.appendChild(tiles);
+      if (o.vsaid.length || o.vquiz.length) {
+        box.appendChild(el("h3", "", "מחסן מילים"));
+        if (o.vsaid.length) { var v1 = el("p", "hintline", "אמרה נכון: "), b1 = el("bdi", "", o.vsaid.join(", ")); b1.dir = "ltr"; v1.appendChild(b1); box.appendChild(v1); }
+        if (o.vquiz.length) { var v2 = el("p", "hintline", "ענתה נכון בבוחן, בלי רמז: "), b2 = el("bdi", "", o.vquiz.join(", ")); b2.dir = "ltr"; v2.appendChild(b2); box.appendChild(v2); }
+      }
 
       if (o.words.length) {
         box.appendChild(el("h3", "", "מילים שהיא התקשתה בהן"));
@@ -1422,7 +1523,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
         wrap.appendChild(tb); box.appendChild(wrap);
       }
 
-      box.appendChild(el("h3", "", "לפי קטעים"));
+      if (o.pass.length) { box.appendChild(el("h3", "", "לפי קטעים")); }
       o.pass.forEach(function (p) {
         var card = el("div", "pass"), en = el("div", "en", p.s); en.dir = "ltr"; en.lang = "en";
         card.appendChild(en);
@@ -1550,9 +1651,12 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     var lv = levelOf(all), meta = [];
     if (lv) { meta.push("רמה משוערת: " + lv + " מתוך " + bank.levels.length); }
     if (o.perfect) { meta.push(o.perfect + (o.perfect === 1 ? " קטע" : " קטעים") + " בלי טעויות"); }
+    if (o.vsaid.length || o.vquiz.length) { meta.push("מחסן מילים: " + o.vsaid.length + " נאמרו נכון, " + o.vquiz.length + " בבוחן"); }
     if (meta.length) { card.appendChild(el("div", "kidMeta", meta.join(" · "))); }
-    if (all.length) {
-      var lastP = el("div", "kidMeta", "קטע אחרון: "), bd = el("bdi", "", all[all.length - 1].s.slice(0, 80) + (all[all.length - 1].s.length > 80 ? "…" : ""));
+    var readOnly = all.filter(function (r) { return !isWordTry(r); });
+    if (readOnly.length) {
+      var lastS = readOnly[readOnly.length - 1].s;
+      var lastP = el("div", "kidMeta", "קטע אחרון: "), bd = el("bdi", "", lastS.slice(0, 80) + (lastS.length > 80 ? "…" : ""));
       bd.dir = "ltr"; lastP.appendChild(bd); card.appendChild(lastP);
     }
     if (o.words.length) {
@@ -1780,8 +1884,15 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
         updatedAt: String(d.updatedAt || "")
       };
       addTr(d.tr);     // the teacher's own word meanings and full translation, when the file has them
+      if (d.words && Array.isArray(d.words.list)) {
+        vocab = {
+          title: String(d.words.title || "").slice(0, 60),
+          list: d.words.list.filter(function (x) { return x && typeof x.w === "string" && /[A-Za-z]/.test(x.w); }).slice(0, 80)
+            .map(function (x) { return { w: x.w.slice(0, 30), snd: String(x.snd || "").slice(0, 40), he: String(x.he || "").slice(0, 40) }; })
+        };
+      }
     }
-    if (source === "teacher") { choose(); }
+    if (source === "teacher") { choose(); } else { render(); }
   }, function () {
     if (source === "teacher") { choose(); }
     if (!sentences.length) { showNote("לא הצלחתי לטעון את הקטעים. בדקו את החיבור לאינטרנט ורעננו את הדף."); }
