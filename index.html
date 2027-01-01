@@ -248,14 +248,16 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
 
   <section class="chooser" id="chooser" hidden>
     <h2>מי קוראת עכשיו?</h2>
-    <div class="row" id="profileList"></div>
-    <div class="row">
-      <input type="text" id="newName" maxlength="20" placeholder="שם של ילדה חדשה" autocomplete="off">
-      <button class="btn" id="addProfile" type="button">הוספה</button>
+    <div id="localBox">
+      <div class="row" id="profileList"></div>
+      <div class="row">
+        <input type="text" id="newName" maxlength="20" placeholder="שם של ילדה חדשה" autocomplete="off">
+        <button class="btn" id="addProfile" type="button">הוספה</button>
+      </div>
+      <p class="hintline">שמות שמוסיפים כאן, והדוחות שלהם, נשמרים רק במכשיר הזה.</p>
     </div>
-    <p class="hintline">שמות שמוסיפים כאן, והדוחות שלהם, נשמרים רק במכשיר הזה.</p>
     <div id="cloudBox" hidden>
-      <h3>או כניסה עם חשבון</h3>
+      <h3 id="cloudHead">או כניסה עם חשבון</h3>
       <p class="hintline">עם חשבון, הקריאות נשמרות בענן והדוח זמין מכל מכשיר. הורה פותח חשבון משלו ומקשר אליו את הבנות.</p>
       <div id="cloudIn" hidden>
         <div class="row">
@@ -1339,7 +1341,6 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     sb.from("reading_tries").insert(rows).then(function (r) { if (!r || !r.error) { outbox(uid, []); } }, function () { /* still offline */ });
   }
   function cloudEnter(user) {
-    var prevLocal = me && !me.cloud ? me : null;      // the name she was reading under on this device, if any
     cloudUser = user;
     $("cloudStatus").textContent = "טוען את החשבון…";
     newMode = false;
@@ -1354,7 +1355,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
       abandon();
       me = { id: "u_" + user.id, uid: user.id, name: String(name).slice(0, 20), cloud: true, parent: !!(user.user_metadata && user.user_metadata.is_parent), code: String((res[0] && res[0].data && res[0].data.link_code) || "") };
       log = ((res[1] && res[1].data) || []).map(fromRow).reverse().concat(waiting);
-      saveProfiles(); loadGlossPref(); flushOutbox(user.id); offerMove(prevLocal);
+      saveProfiles(); loadGlossPref(); flushOutbox(user.id); offerMove();
       stars = bestStars(); attempt = null; verdict = null; showNote("");
       $("cloudStatus").textContent = res[1] && res[1].error ? "נכנסת, אבל הדוחות עדיין לא זמינים בחשבון. קריאות חדשות יישמרו במכשיר עד שזה יסודר." : "";
       showChooser(false); render();
@@ -1495,18 +1496,23 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
   // Readings kept on this device under a local name, before she signed in: offer to move them to her account.
   var moveFrom = null;
   function movedKey(p) { return LS_LOG + p.id + "-moved"; }
-  function offerMove(p) {
-    moveFrom = null; $("moveNote").hidden = true;
-    if (!p || !me || !me.cloud) { return; }
+  // Every name kept on this device is offered in turn, each by its own name, since on a shared iPad a name may be her sister's.
+  function pendingRows(p) {
     // Only what is not in her account yet: a try already sent keeps its exact time, so the same time means the same try.
     var have = {}; log.forEach(function (r) { have[r.t] = 1; });
     var flag = ""; try { flag = localStorage.getItem(movedKey(p)) || ""; } catch (e) { /* storage blocked */ }
     var skip = /^skipped/.test(flag) ? +(flag.split(":")[1] || 1798761600000) : 0;      // she said no to these: up to that time
-    var rows = readLog(p.id).filter(function (r) { return !have[r.t] && r.t > skip; });
+    return readLog(p.id).filter(function (r) { return !have[r.t] && r.t > skip; });
+  }
+  function offerMove() {
+    moveFrom = null; $("moveNote").hidden = true;
+    if (!me || !me.cloud || me.parent) { return; }
+    var p = null, rows = [];
+    for (var i = 0; i < profiles.length && !rows.length; i++) { p = profiles[i]; rows = pendingRows(p); }
     if (!rows.length) { return; }
     moveFrom = { p: p, rows: rows };
     $("moveText").textContent = "במכשיר הזה שמורות " + rows.length + (rows.length === 1 ? " קריאה" : " קריאות") + " של " + p.name +
-      " מלפני הכניסה לחשבון. להעביר אותן לחשבון של " + me.name + ", כדי שיופיעו בדוח?";
+      " מלפני הכניסה לחשבון. להעביר " + (rows.length === 1 ? "אותה" : "אותן") + " לחשבון של " + me.name + ", כדי שיופיעו בדוח?";
     $("moveNote").hidden = false;
   }
   $("moveBtn").addEventListener("click", function () {
@@ -1520,12 +1526,12 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
       log = m.rows.concat(log).sort(function (a, b) { return a.t - b.t; });
       stars = bestStars(); moveFrom = null; $("moveNote").hidden = true;
       showNote(m.rows.length + (m.rows.length === 1 ? " קריאה הועברה" : " קריאות הועברו") + " לחשבון.");
-      render();
+      render(); offerMove();
     }, function () { btn.disabled = false; $("moveText").textContent = "לא הצלחתי להעביר את הקריאות. בדקו את החיבור לאינטרנט."; });
   });
   $("moveNo").addEventListener("click", function () {
     if (moveFrom) { try { localStorage.setItem(movedKey(moveFrom.p), "skipped:" + Math.max.apply(null, moveFrom.rows.map(function (r) { return r.t; }))); } catch (e) { /* storage blocked */ } }
-    moveFrom = null; $("moveNote").hidden = true;
+    offerMove();
   });
 
   $("acctBtn").addEventListener("click", function () {
@@ -1547,6 +1553,9 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     $("chooser").hidden = !on; applyMode();
     if (!on) { if (isParent()) { drawDash(); } return; }
     drawCloud();
+    $("localBox").hidden = !!sb;          // with accounts, a girl signs in with her email: no names kept on the device
+    $("cloudHead").textContent = sb ? "כניסה עם האימייל" : "או כניסה עם חשבון";
+    $("cloudBox").style.borderTop = sb ? "0" : ""; $("cloudBox").style.paddingTop = sb ? "0" : "";
     var list = $("profileList"); list.textContent = "";
     profiles.forEach(function (p) {
       var b = el("button", "btn name", p.name);
@@ -1991,6 +2000,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     if (Array.isArray(ps)) {
       profiles = ps.filter(function (p) { return p && typeof p.id === "string" && typeof p.name === "string"; }).slice(0, 8);
       me = profiles.filter(function (p) { return p.id === cur; })[0] || null;
+      if (me && sb) { me = null; }          // with accounts, only an account reads; what the name kept is offered on sign-in
       if (me) { log = readLog(me.id); }
     }
   } catch (e) { /* storage blocked */ }
