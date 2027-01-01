@@ -342,10 +342,10 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     <div class="sets" id="vocabSets" role="group" aria-label="רשימת מילים"></div>
     <div class="vgrid" id="vocabGrid"></div>
     <div class="row" style="margin-top: 10px">
-      <button class="btn game" id="gameBtn" type="button">🎮 משחק מילים</button>
       <button class="btn" id="vocabQuiz" type="button">בוחן: מעברית לאנגלית</button>
     </div>
   </details>
+  <div class="row" id="gameRow" hidden style="justify-content: center"><button class="btn game" id="gameBtn" type="button">🎮 משחק מילים</button></div>
 
   <section id="game" hidden aria-live="polite">
     <div class="ghead"><span id="gStep"></span><b id="gScore"></b><button class="btn small" id="gQuit" type="button">יציאה</button></div>
@@ -1003,6 +1003,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
   function drawVocab() {
     var box = $("vocabBox");
     box.hidden = !vocab || !vocab.list.length || isParent();
+    $("gameRow").hidden = box.hidden || vocab.list.length < 4 || !!game;
     if (box.hidden) { return; }
     var st = vocabState(log), grid = $("vocabGrid"), n = 0;
     $("vocabTitle").textContent = "מחסן מילים: " + vocab.title;
