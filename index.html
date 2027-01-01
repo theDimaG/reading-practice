@@ -1498,9 +1498,12 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
   function offerMove(p) {
     moveFrom = null; $("moveNote").hidden = true;
     if (!p || !me || !me.cloud) { return; }
-    var rows = readLog(p.id), done = null;
-    try { done = localStorage.getItem(movedKey(p)); } catch (e) { /* storage blocked */ }
-    if (!rows.length || done) { return; }
+    // Only what is not in her account yet: a try already sent keeps its exact time, so the same time means the same try.
+    var have = {}; log.forEach(function (r) { have[r.t] = 1; });
+    var flag = ""; try { flag = localStorage.getItem(movedKey(p)) || ""; } catch (e) { /* storage blocked */ }
+    var skip = /^skipped/.test(flag) ? +(flag.split(":")[1] || 1798761600000) : 0;      // she said no to these: up to that time
+    var rows = readLog(p.id).filter(function (r) { return !have[r.t] && r.t > skip; });
+    if (!rows.length) { return; }
     moveFrom = { p: p, rows: rows };
     $("moveText").textContent = "במכשיר הזה שמורות " + rows.length + (rows.length === 1 ? " קריאה" : " קריאות") + " של " + p.name +
       " מלפני הכניסה לחשבון. להעביר אותן לחשבון של " + me.name + ", כדי שיופיעו בדוח?";
@@ -1521,7 +1524,7 @@ th { color: var(--muted); font-weight: 500; font-size: .88rem; }
     }, function () { btn.disabled = false; $("moveText").textContent = "לא הצלחתי להעביר את הקריאות. בדקו את החיבור לאינטרנט."; });
   });
   $("moveNo").addEventListener("click", function () {
-    if (moveFrom) { try { localStorage.setItem(movedKey(moveFrom.p), "skipped"); } catch (e) { /* storage blocked */ } }
+    if (moveFrom) { try { localStorage.setItem(movedKey(moveFrom.p), "skipped:" + Math.max.apply(null, moveFrom.rows.map(function (r) { return r.t; }))); } catch (e) { /* storage blocked */ } }
     moveFrom = null; $("moveNote").hidden = true;
   });
 
